@@ -43,6 +43,8 @@ def test_6v6_league_real_bfloat16_jit_vmap_and_compact_policy():
     assert result["roster_size"] == 6
     assert result["roles"] == ["brawler", "flanker", "defender", "sniper"]
     assert len(result["opponent_styles"]) >= 4
+    assert result["policy"]["shape"] == [6, 4]
+    assert len(result["policy"]["agent_roles"]) == 6
     assert sum(result["wins"]) == 48
     assert len(json.dumps(result, separators=(",", ":")).encode()) <= 80 * 1024
     assert_finite_tree(result)
@@ -55,6 +57,8 @@ def test_100k_balance_fuzzer_real_bfloat16_jit_vmap():
     assert result["matches"] == 100_000
     assert set(result["weapon_patch"]) == {"pulse", "scatter", "rail", "arc", "burst", "blade"}
     assert set(result["spawn_trap"]) >= {"observed_rate", "flagged"}
+    assert set(result["ttk_seconds_by_weapon"]) == {"pulse", "scatter", "rail", "arc", "burst", "blade"}
+    assert {row["weapon"] for row in result["ttk_outliers"]} <= set(result["weapon_patch"])
     assert .42 <= result["aggregate_win_rate"] <= .58
     assert_finite_tree(result)
     with pytest.raises(ValueError):

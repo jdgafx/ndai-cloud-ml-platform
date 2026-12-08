@@ -20,10 +20,11 @@ def _simulate_one(ids: jax.Array, skill: jax.Array, spawn: jax.Array, seed: jax.
     dps = selected[..., 0] / selected[..., 1] * (1 + selected[..., 3] * skill)
     spawn_cover = jnp.asarray([.88, .97, 1.04, 1.12], dtype=jnp.bfloat16)[spawn]
     skill_noise = jax.random.normal(jax.random.PRNGKey(seed), (2,), dtype=jnp.bfloat16) * .055
-    effective = dps * spawn_cover * (1 + skill_noise)
+    effective = dps * spawn_cover * selected[..., 2] * (1 + skill_noise)
+    ttk = (100.0 / (selected[..., 0] * (1 + selected[..., 3] * skill) * spawn_cover)) * selected[..., 1]
     win_probability = jax.nn.sigmoid((effective[0].mean() - effective[1].mean()) / 22)
     winner = jax.random.bernoulli(jax.random.PRNGKey(seed + 913), win_probability).astype(jnp.bfloat16)
-    return jnp.concatenate((effective, jnp.asarray([win_probability, winner], dtype=jnp.bfloat16)))
+    return jnp.concatenate((effective, jnp.asarray([win_probability, winner], dtype=jnp.bfloat16), ttk))
 
 
 @jax.jit
@@ -46,8 +47,17 @@ def fuzz(matches: int = 100_000, seed: int = 31) -> dict:
     win_rate = float(outcomes.mean())
     weapon_dps = np.asarray([24/.20, 17/.62, 82/1.05, 31/.34, 14/.13, 46/.42])
     baseline = float(weapon_dps.mean())
-    patches = {name: {"dps_multiplier": round(float(np.clip(baseline / dps, .85, 1.15)), 4)}
-               for name, dps in zip(WEAPONS, weapon_dps)}
+    patches = {}
+    ttk_outliers = []
+    ttk_stats = {}
+    for weapon_id, name in enumerate(WEAPONS):
+        ttk = np.concatenate((output[ids[:, 0] == weapon_id, 4], output[ids[:, 1] == weapon_id, 5]))
+        mean_ttk = float(ttk.mean())
+        ttk_stats[name] = round(mean_ttk, 5)
+        if mean_ttk < .45 or mean_ttk > 2.5:
+            ttk_outliers.append({"weapon": name, "mean_ttk_seconds": round(mean_ttk, 5)})
+        patches[name] = {"dps_multiplier": round(float(np.clip(baseline / weapon_dps[weapon_id], .85, 1.15)), 4),
+                         "ttk_multiplier": round(float(np.clip(mean_ttk / 1.25, .85, 1.15)), 4)}
     spawn_trap_rate = float(np.mean((spawns[:, 0] == 0) & (spawns[:, 1] == 3)))
     outliers = []
     for weapon_id, name in enumerate(WEAPONS):
@@ -59,6 +69,8 @@ def fuzz(matches: int = 100_000, seed: int = 31) -> dict:
     return {"schema": "blocktopia-balance-patch-v1", "algorithm": "jax-bfloat16-vmap-100k-balance-fuzzer-v1",
             "precision": "bfloat16", "matches": matches, "aggregate_win_rate": round(win_rate, 6),
             "broken_win_rate_outlier_thresholds": {"low": .42, "high": .58}, "weapon_outliers": outliers,
+            "ttk_seconds_by_weapon": ttk_stats, "broken_ttk_thresholds_seconds": {"low": .45, "high": 2.5},
+            "ttk_outliers": ttk_outliers,
             "spawn_trap": {"hotspot": "spawn-0-to-spawn-3", "observed_rate": round(spawn_trap_rate, 6),
                            "flagged": spawn_trap_rate > .08},
             "weapon_patch": patches}
